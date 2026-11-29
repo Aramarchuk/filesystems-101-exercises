@@ -12,7 +12,6 @@
 #include <utils.h>
 
 
-
 struct dir_entry_fields {
     uint32_t inode;
     uint16_t rec_len;
@@ -71,17 +70,12 @@ static int get_next_component(const char *path, char *dst)
 	return len;
 }
 
-static int find_dir(int fs_fd, int inode_nr, char *target, int *next_inode)
+static int find_dir(struct ext2_fs *fs, int inode_nr, char *target, int *next_inode)
 {
-    struct ext2_fs *fs = NULL;
     struct ext2_blkiter *iter = NULL;
     char *buf = NULL;
     int blkno;
     int err;
-
-    err = ext2_fs_init(&fs, fs_fd);
-    if (err < 0)
-        return err;
 
     err = ext2_blkiter_init(&iter, fs, inode_nr);
     if (err < 0)
@@ -117,18 +111,11 @@ cleanup:
     return err;
 }
 
-int dump_data(int img, int inode_nr, int out)
+int dump_data(struct ext2_fs *fs, int inode_nr, int out)
 {
-	struct ext2_fs *fs = NULL;
 	struct ext2_blkiter *iter = NULL;
 	void *buffer = NULL;
-	int fs_fd = dup(img);
-	if (fs_fd < 0)
-		return -errno;
-
-	int err = ext2_fs_init(&fs, fs_fd);
-	if (err < 0)
-		return err;
+	int err;
 
 	err = ext2_blkiter_init(&iter, fs, inode_nr);
 	if (err < 0)
@@ -172,6 +159,7 @@ cleanup:
 
 int dump_file(int img, const char *path, int out)
 {
+	struct ext2_fs *fs = NULL;
 	int fs_fd = dup(img);
     if (fs_fd < 0)
 		return -errno;
@@ -182,16 +170,22 @@ int dump_file(int img, const char *path, int out)
 	int next_inode;
 	int err;
 
+	err = ext2_fs_init(&fs, fs_fd);
+    if (err < 0)
+		return err;
+
 	while (comp_len > 0)
 	{
-		if ((err = find_dir(fs_fd, cur_inode, comp, &next_inode)) < 0)
-			return -ENOENT;
+		if ((err = find_dir(fs, cur_inode, comp, &next_inode)) < 0)
+			goto cleanup;
 		
 		comp_len = get_next_component(path, comp);
 		cur_inode = next_inode;
 		path += comp_len;
 	}
 
-	err = dump_data(img, next_inode, out);
+	err = dump_data(fs, next_inode, out);
+cleanup:
+	ext2_fs_free(fs);
 	return err;
 }
