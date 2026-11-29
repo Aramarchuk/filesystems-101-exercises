@@ -53,21 +53,27 @@ static int seek_for_entry(const char *buffer, size_t block_size, const char *tar
     return -ENOENT;
 }
 
-static int get_next_component(const char *path, char *dst)
+static int get_next_component(const char **path, char *dst)
 {
-	while (*path == '/')
-		path++;
-	const char *start = path;
+	if (path == NULL || *path == NULL)
+		return -EINVAL;
 
-	if (*path == '\0')
+	while (**path == '/')
+		(*path)++;
+
+	if (**path == '\0')
 		return 0;
 
-	while (*path != '\0' && *path != '/')
-		(*dst) = (*path++);
+	const char *start = *path;
+	while (**path != '\0' && **path != '/')
+		(*path)++;
 
-	size_t len = path - start;
+	size_t len = *path - start;
+	if (len > NAME_MAX)
+		return -ENAMETOOLONG;
+	memcpy(dst, start, len);
 	dst[len] = '\0';
-	return len;
+	return (int)len;
 }
 
 static int find_dir(struct ext2_fs *fs, int inode_nr, char *target, int *next_inode)
@@ -107,7 +113,6 @@ static int find_dir(struct ext2_fs *fs, int inode_nr, char *target, int *next_in
 cleanup:
     fs_xfree(buf);
     ext2_blkiter_free(iter);
-    ext2_fs_free(fs);
     return err;
 }
 
@@ -151,7 +156,6 @@ int dump_data(struct ext2_fs *fs, int inode_nr, int out)
 cleanup:
 	fs_xfree(buffer);
 	ext2_blkiter_free(iter);
-	ext2_fs_free(fs);
 	return err;
 }
 
@@ -159,16 +163,27 @@ cleanup:
 
 int dump_file(int img, const char *path, int out)
 {
+	if (path == NULL)
+		return -EINVAL;
+
 	struct ext2_fs *fs = NULL;
 	int fs_fd = dup(img);
     if (fs_fd < 0)
 		return -errno;
+	const char *path_cursor = path;
 	char comp[NAME_MAX + 1];
-	int comp_len = get_next_component(path, comp);
-	path += comp_len;
+	int comp_len = get_next_component(&path_cursor, comp);
 	int cur_inode = 2;
 	int next_inode;
 	int err;
+	if (comp_len < 0) {
+		close(fs_fd);
+		return comp_len;
+	}
+	if (comp_len == 0) {
+		close(fs_fd);
+		return -ENOENT;
+	}
 
 	err = ext2_fs_init(&fs, fs_fd);
     if (err < 0)
@@ -178,13 +193,16 @@ int dump_file(int img, const char *path, int out)
 	{
 		if ((err = find_dir(fs, cur_inode, comp, &next_inode)) < 0)
 			goto cleanup;
-		
-		comp_len = get_next_component(path, comp);
+		comp_len = get_next_component(&path_cursor, comp);
+		if (comp_len < 0) {
+			err = comp_len;
+			goto cleanup;
+		}
 		cur_inode = next_inode;
-		path += comp_len;
 	}
 
-	err = dump_data(fs, next_inode, out);
+	err = dump_data(fs, cur_inode, out);
+
 cleanup:
 	ext2_fs_free(fs);
 	return err;
