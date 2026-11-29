@@ -43,7 +43,7 @@ static int seek_for_entry(const char *buffer, size_t block_size, const char *tar
 
 		if (strcmp(name, target) == 0)
 		{
-			*next_inode = de.inode;
+			*next_inode = (int)inode;
 			return 0;
 		}
 
@@ -97,7 +97,7 @@ static int find_dir(struct ext2_fs *fs, int inode_nr, char *target, int *next_in
             goto cleanup;
         }
         if (next == 0) {
-            err = 0;
+            err = -ENOENT;
             break;
         }
 
@@ -106,7 +106,9 @@ static int find_dir(struct ext2_fs *fs, int inode_nr, char *target, int *next_in
             goto cleanup;
 
         err = seek_for_entry(buf, block_size, target, next_inode);
-        if (err < 0)
+        if (err == 0)
+            goto cleanup;
+        if (err != -ENOENT)
             goto cleanup;
     }
 
