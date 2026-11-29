@@ -19,7 +19,15 @@ struct dir_entry_fields {
     uint8_t file_type;
 };
 
-static int seek_for_entry(const char *buffer, size_t block_size, const char *target, int *next_inode)
+enum {
+	EXT2_FT_UNKNOWN = 0,
+	EXT2_FT_REG_FILE = 1,
+	EXT2_FT_DIR = 2,
+};
+
+static int seek_for_entry(const char *buffer, size_t block_size,
+			  const char *target, int *next_inode,
+			  uint8_t *next_file_type)
 {
     size_t offset = 0;
     struct dir_entry_fields de;
@@ -44,6 +52,7 @@ static int seek_for_entry(const char *buffer, size_t block_size, const char *tar
 		if (strcmp(name, target) == 0)
 		{
 			*next_inode = (int)inode;
+			*next_file_type = de.file_type;
 			return 0;
 		}
 
@@ -76,7 +85,8 @@ static int get_next_component(const char **path, char *dst)
 	return (int)len;
 }
 
-static int find_dir(struct ext2_fs *fs, int inode_nr, char *target, int *next_inode)
+static int find_dir(struct ext2_fs *fs, int inode_nr, char *target,
+		    int *next_inode, uint8_t *next_file_type)
 {
     struct ext2_blkiter *iter = NULL;
     char *buf = NULL;
@@ -105,7 +115,8 @@ static int find_dir(struct ext2_fs *fs, int inode_nr, char *target, int *next_in
         if (err < 0)
             goto cleanup;
 
-        err = seek_for_entry(buf, block_size, target, next_inode);
+        err = seek_for_entry(buf, block_size, target, next_inode,
+			     next_file_type);
         if (err == 0)
             goto cleanup;
         if (err != -ENOENT)
@@ -177,6 +188,7 @@ int dump_file(int img, const char *path, int out)
 	int comp_len = get_next_component(&path_cursor, comp);
 	int cur_inode = 2;
 	int next_inode;
+	uint8_t next_file_type;
 	int err;
 	if (comp_len < 0) {
 		close(fs_fd);
@@ -193,11 +205,17 @@ int dump_file(int img, const char *path, int out)
 
 	while (comp_len > 0)
 	{
-		if ((err = find_dir(fs, cur_inode, comp, &next_inode)) < 0)
+		if ((err = find_dir(fs, cur_inode, comp, &next_inode,
+				    &next_file_type)) < 0)
 			goto cleanup;
 		comp_len = get_next_component(&path_cursor, comp);
 		if (comp_len < 0) {
 			err = comp_len;
+			goto cleanup;
+		}
+		if (comp_len > 0 && next_file_type != EXT2_FT_UNKNOWN &&
+		    next_file_type != EXT2_FT_DIR) {
+			err = -ENOTDIR;
 			goto cleanup;
 		}
 		cur_inode = next_inode;
