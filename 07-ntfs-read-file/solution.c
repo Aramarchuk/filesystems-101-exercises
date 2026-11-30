@@ -3,6 +3,7 @@
 #include <time.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <string.h>
 
 #include <errno.h>
 #include <limits.h>
@@ -31,6 +32,7 @@ static s64 ndf_pread(struct ntfs_device *dev, void *buf, s64 count,
 static int ndf_sync(struct ntfs_device *dev);
 static int ndf_ioctl(struct ntfs_device *dev, unsigned long request,
 		void *argp);
+static ntfs_inode *walk_path(ntfs_volume *vol, const char *path, int *err);
 
 static struct ntfs_device_operations ntfs_device_fd_ops = {
 	.open = ndf_open,
@@ -110,6 +112,81 @@ static int ndf_ioctl(struct ntfs_device *dev, unsigned long request,
 	return -1;
 }
 
+static ntfs_inode *walk_path(ntfs_volume *vol, const char *path, int *err)
+{
+	ntfs_inode *dir = ntfs_inode_open(vol, MK_MREF(FILE_root, 0));
+	const char *p = path;
+
+	if (dir == NULL) {
+		*err = errno ? -errno : -EIO;
+		return NULL;
+	}
+
+	while (*p) {
+		const char *start;
+		const char *end;
+		size_t len;
+		char *name;
+		ntfs_inode *child;
+
+		while (*p == '/')
+			p++;
+		if (!*p)
+			break;
+
+		start = p;
+		end = p;
+		while (*end && *end != '/')
+			end++;
+		len = (size_t)(end - start);
+
+		if (!(dir->mrec->flags & MFT_RECORD_IS_DIRECTORY)) {
+			*err = -ENOTDIR;
+			goto fail;
+		}
+		if (len == 1 && start[0] == '.') {
+			p = end;
+			continue;
+		}
+		if (len == 2 && start[0] == '.' && start[1] == '.') {
+			child = ntfs_dir_parent_inode(dir);
+			if (child == NULL) {
+				*err = errno ? -errno : -EIO;
+				goto fail;
+			}
+			ntfs_inode_close(dir);
+			dir = child;
+			p = end;
+			continue;
+		}
+
+		name = fs_xmalloc(len + 1);
+		memcpy(name, start, len);
+		name[len] = '\0';
+		child = ntfs_pathname_to_inode(vol, dir, name);
+		fs_xfree(name);
+		if (child == NULL) {
+			*err = errno ? -errno : -EIO;
+			goto fail;
+		}
+		ntfs_inode_close(dir);
+		dir = child;
+		p = end;
+	}
+
+	if (path[0] && path[strlen(path) - 1] == '/' &&
+			!(dir->mrec->flags & MFT_RECORD_IS_DIRECTORY)) {
+		*err = -ENOTDIR;
+		goto fail;
+	}
+	*err = 0;
+	return dir;
+
+fail:
+	ntfs_inode_close(dir);
+	return NULL;
+}
+
 int dump_file(int img, const char *path, int out)
 {
 	struct ntfs_device_fd *data;
@@ -143,11 +220,9 @@ int dump_file(int img, const char *path, int out)
 		return err;
 	}
 
-	ni = ntfs_pathname_to_inode(vol, NULL, path);
-	if (ni == NULL) {
-		err = -errno;
+	ni = walk_path(vol, path, &err);
+	if (ni == NULL)
 		goto cleanup;
-	}
 
 	attr = ntfs_attr_open(ni, AT_DATA, AT_UNNAMED, 0);
 	if (attr == NULL) {
