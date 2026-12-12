@@ -178,6 +178,12 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
     else if (index < i->direct_blocks + i->single_indirect_blocks)
     {
         uint64_t single_index = index - i->direct_blocks;
+        if (i->i_block[EXT2_SINGLE_INDRECT_IBLOCK] == 0)
+        {
+            *blkno = 0;
+            i->read++;
+            return 1;
+        }
         if (single_index == 0)
         {
             off_t offset =
@@ -196,6 +202,13 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
         uint64_t root_index = double_index / pointers_per_block;
         uint64_t leaf_index = double_index % pointers_per_block;
 
+        if (i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK] == 0)
+        {
+            *blkno = 0;
+            i->read++;
+            return 1;
+        }
+
         if (double_index == 0)
         {
             off_t offset =
@@ -204,6 +217,12 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
                 i->fs->fd, i->double_indirect_block_buffer, i->fs->block_size, offset);
             if (err < 0)
                 return err;
+        }
+        if (i->double_indirect_block_buffer[root_index] == 0)
+        {
+            *blkno = 0;
+            i->read++;
+            return 1;
         }
         if (leaf_index == 0)
         {
@@ -225,6 +244,13 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
         uint64_t middle_index = (triple_index / pointers_per_block) % pointers_per_block;
         uint64_t leaf_index = triple_index % pointers_per_block;
 
+        if (i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK] == 0)
+        {
+            *blkno = 0;
+            i->read++;
+            return 1;
+        }
+
         if (triple_index == 0)
         {
             off_t offset =
@@ -234,6 +260,12 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
             if (err < 0)
                 return err;
         }
+        if (i->triple_indirect_block_buffer[root_index] == 0)
+        {
+            *blkno = 0;
+            i->read++;
+            return 1;
+        }
         if (triple_index % pointers_squared == 0)
         {
             off_t offset = (off_t)le32toh(i->triple_indirect_block_buffer[root_index]) *
@@ -242,6 +274,12 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
                 i->fs->fd, i->double_indirect_block_buffer, i->fs->block_size, offset);
             if (err < 0)
                 return err;
+        }
+        if (i->double_indirect_block_buffer[middle_index] == 0)
+        {
+            *blkno = 0;
+            i->read++;
+            return 1;
         }
         if (leaf_index == 0)
         {
