@@ -43,8 +43,7 @@ int ext2_fs_read_block(struct ext2_fs *fs, int block, void *buf);
    * -EPROTO if the inode has a corrupted block list (e.g. block numbers
              are out of range).
  */
-int ext2_blkiter_init(struct ext2_blkiter **iter, struct ext2_fs *fs,
-		      int ino);
+int ext2_blkiter_init(struct ext2_blkiter **iter, struct ext2_fs *fs, int ino);
 
 /**
    Advance the iterator, and return the next block number in @blkno.
