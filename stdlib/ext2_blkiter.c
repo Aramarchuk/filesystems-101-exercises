@@ -1,6 +1,3 @@
-#include "ext2_blkiter.h"
-
-#include <asm-generic/errno-base.h>
 #include <endian.h>
 #include <errno.h>
 #include <stdint.h>
@@ -10,34 +7,7 @@
 #include "fs_malloc.h"
 #include "utils.h"
 
-struct ext2_fs
-{
-    struct ext2_super_block sb;
-    uint32_t block_size;
-    uint32_t inode_size;
-    uint64_t ext2_blocks_in_single_indirect;
-    uint64_t ext2_blocks_in_double_indirect;
-    uint64_t ext2_blocks_in_triple_indirect;
-    int fd;
-};
-
-struct ext2_blkiter
-{
-    struct ext2_fs *fs;
-    uint32_t i_block[EXT2_N_BLOCKS];
-    uint64_t blocks_num;
-    uint64_t file_size;
-    uint64_t read;
-
-    uint64_t direct_blocks;
-    uint64_t single_indirect_blocks;
-    uint64_t double_indirect_blocks;
-    uint64_t triple_indirect_blocks;
-
-    __le32 *indirect_block_buffer;
-    __le32 *double_indirect_block_buffer;
-    __le32 *triple_indirect_block_buffer;
-};
+#include <ext2_blkiter.h>
 
 int ext2_fs_init(struct ext2_fs **fs, int fd)
 {
@@ -100,6 +70,7 @@ int ext2_blkiter_init(struct ext2_blkiter **i, struct ext2_fs *fs, int ino)
 
     struct ext2_blkiter *iter = fs_xzalloc(sizeof(*iter));
     struct ext2_inode inode;
+    iter->pending = 0;
     iter->fs = fs;
     iter->indirect_block_buffer = fs_xmalloc(fs->block_size);
     iter->double_indirect_block_buffer = fs_xmalloc(fs->block_size);
@@ -224,6 +195,13 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
         return -EINVAL;
     if (i->read >= i->blocks_num)
         return 0;
+    if (i->pending != 0)
+    {
+        *blkno = i->pending;
+        i->pending = 0;
+        i->read++;
+        return 1;
+    }
 
     uint64_t index = i->read;
     int err;
@@ -260,6 +238,56 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
 
     i->read++;
     return 1;
+}
+
+int ext2_blkiter_seek(struct ext2_blkiter *i, uint64_t block_index)
+{
+    if (i == NULL)
+        return -EINVAL;
+    if (block_index >= i->blocks_num)
+    {
+        i->read = i->blocks_num;
+        return 0;
+    }
+
+    uint64_t index = block_index;
+    int err;
+
+    uint64_t single_index = index - i->direct_blocks;
+    uint64_t double_index = single_index - i->single_indirect_blocks;
+    uint64_t triple_index = double_index - i->double_indirect_blocks;
+
+    int blkno = 0;
+
+    if (index < i->direct_blocks)
+    {
+        i->read = index;
+        return 0;
+    }
+    else if (single_index < i->single_indirect_blocks)
+    {
+        err = lookup_indirect(
+            i, i->i_block[EXT2_SINGLE_INDRECT_IBLOCK], 1, single_index, &blkno);
+        if (err < 0)
+            return err;
+    }
+    else if (double_index < i->double_indirect_blocks)
+    {
+        err = lookup_indirect(
+            i, i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK], 2, double_index, &blkno);
+        if (err < 0)
+            return err;
+    }
+    else
+    {
+        err = lookup_indirect(
+            i, i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK], 3, triple_index, &blkno);
+        if (err < 0)
+            return err;
+    }
+    i->read = block_index;
+    i->pending = blkno;
+    return err;
 }
 
 uint64_t ext2_blkiter_file_size(const struct ext2_blkiter *i)
