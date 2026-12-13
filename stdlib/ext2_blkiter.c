@@ -168,7 +168,6 @@ static int lookup_indirect(struct ext2_blkiter *i,
 {
     int err = 0;
     __le32 *buffer;
-    uint64_t pointers_in_block = i->fs->block_size / sizeof(__le32);
 
     if (root == 0)
     {
@@ -195,6 +194,7 @@ static int lookup_indirect(struct ext2_blkiter *i,
     }
 
     uint64_t span = 1;
+	uint64_t pointers_in_block = i->fs->block_size / sizeof(__le32);
     for (int n = 1; n < depth; n++)
         span *= pointers_in_block;
 
@@ -227,7 +227,6 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
 
     uint64_t index = i->read;
     int err;
-    uint64_t pointers_per_block = i->fs->block_size / sizeof(__le32);
 
     uint64_t single_index = index - i->direct_blocks;
     uint64_t double_index = single_index - i->single_indirect_blocks;
