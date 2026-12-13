@@ -1,5 +1,6 @@
 #include "ext2_blkiter.h"
 
+#include <asm-generic/errno-base.h>
 #include <endian.h>
 #include <errno.h>
 #include <stdint.h>
@@ -159,6 +160,64 @@ fail:
     return err;
 }
 
+static int lookup_indirect(struct ext2_blkiter *i,
+                           const int root,
+                           const int depth,
+                           const uint64_t relative_index,
+                           int *blkno)
+{
+    int err = 0;
+    __le32 *buffer;
+    uint64_t pointers_in_block = i->fs->block_size / sizeof(__le32);
+
+    if (root == 0)
+    {
+        *blkno = 0; // this whole branch is a hole
+        return 0;
+    }
+
+    switch (depth)
+    {
+    case 1:
+        buffer = i->indirect_block_buffer;
+        break;
+
+    case 2:
+        buffer = i->double_indirect_block_buffer;
+        break;
+
+    case 3:
+        buffer = i->triple_indirect_block_buffer;
+        break;
+
+    default:
+        return -EINVAL;
+    }
+
+    uint64_t span = 1;
+    for (int n = 1; n < depth; n++)
+        span *= pointers_in_block;
+
+    int root_index = relative_index / span;
+
+    if (relative_index == 0)
+    {
+        off_t offset = (off_t)root * i->fs->block_size;
+        err = read_exact(i->fs->fd, buffer, i->fs->block_size, offset);
+        if (err < 0)
+            return err;
+    }
+
+    if (depth == 1)
+    {
+        *blkno = le32toh(buffer[relative_index]);
+        return 0;
+    }
+
+    return lookup_indirect(
+        i, le32toh(buffer[root_index]), depth - 1, relative_index % span, blkno);
+}
+
 int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
 {
     if (i == NULL || blkno == NULL)
@@ -167,133 +226,39 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
         return 0;
 
     uint64_t index = i->read;
-    uint32_t block;
     int err;
     uint64_t pointers_per_block = i->fs->block_size / sizeof(__le32);
 
+    uint64_t single_index = index - i->direct_blocks;
+    uint64_t double_index = single_index - i->single_indirect_blocks;
+    uint64_t triple_index = double_index - i->double_indirect_blocks;
+
     if (index < i->direct_blocks)
     {
-        block = i->i_block[index];
+        *blkno = i->i_block[index];
     }
-    else if (index < i->direct_blocks + i->single_indirect_blocks)
+    else if (single_index < i->single_indirect_blocks)
     {
-        uint64_t single_index = index - i->direct_blocks;
-        if (i->i_block[EXT2_SINGLE_INDRECT_IBLOCK] == 0)
-        {
-            *blkno = 0;
-            i->read++;
-            return 1;
-        }
-        if (single_index == 0)
-        {
-            off_t offset =
-                (off_t)i->i_block[EXT2_SINGLE_INDRECT_IBLOCK] * i->fs->block_size;
-            err = read_exact(
-                i->fs->fd, i->indirect_block_buffer, i->fs->block_size, offset);
-            if (err < 0)
-                return err;
-        }
-        block = le32toh(i->indirect_block_buffer[single_index]);
+        err = lookup_indirect(
+            i, i->i_block[EXT2_SINGLE_INDRECT_IBLOCK], 1, single_index, blkno);
+        if (err < 0)
+            return err;
     }
-    else if (index <
-             i->direct_blocks + i->single_indirect_blocks + i->double_indirect_blocks)
+    else if (double_index < i->double_indirect_blocks)
     {
-        uint64_t double_index = index - i->direct_blocks - i->single_indirect_blocks;
-        uint64_t root_index = double_index / pointers_per_block;
-        uint64_t leaf_index = double_index % pointers_per_block;
-
-        if (i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK] == 0)
-        {
-            *blkno = 0;
-            i->read++;
-            return 1;
-        }
-
-        if (double_index == 0)
-        {
-            off_t offset =
-                (off_t)i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK] * i->fs->block_size;
-            err = read_exact(
-                i->fs->fd, i->double_indirect_block_buffer, i->fs->block_size, offset);
-            if (err < 0)
-                return err;
-        }
-        if (i->double_indirect_block_buffer[root_index] == 0)
-        {
-            *blkno = 0;
-            i->read++;
-            return 1;
-        }
-        if (leaf_index == 0)
-        {
-            off_t offset = (off_t)le32toh(i->double_indirect_block_buffer[root_index]) *
-                           i->fs->block_size;
-            err = read_exact(
-                i->fs->fd, i->indirect_block_buffer, i->fs->block_size, offset);
-            if (err < 0)
-                return err;
-        }
-        block = le32toh(i->indirect_block_buffer[leaf_index]);
+        err = lookup_indirect(
+            i, i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK], 2, double_index, blkno);
+        if (err < 0)
+            return err;
     }
     else
     {
-        uint64_t triple_index = index - i->direct_blocks - i->single_indirect_blocks -
-                                i->double_indirect_blocks;
-        uint64_t pointers_squared = pointers_per_block * pointers_per_block;
-        uint64_t root_index = triple_index / pointers_squared;
-        uint64_t middle_index = (triple_index / pointers_per_block) % pointers_per_block;
-        uint64_t leaf_index = triple_index % pointers_per_block;
-
-        if (i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK] == 0)
-        {
-            *blkno = 0;
-            i->read++;
-            return 1;
-        }
-
-        if (triple_index == 0)
-        {
-            off_t offset =
-                (off_t)i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK] * i->fs->block_size;
-            err = read_exact(
-                i->fs->fd, i->triple_indirect_block_buffer, i->fs->block_size, offset);
-            if (err < 0)
-                return err;
-        }
-        if (i->triple_indirect_block_buffer[root_index] == 0)
-        {
-            *blkno = 0;
-            i->read++;
-            return 1;
-        }
-        if (triple_index % pointers_squared == 0)
-        {
-            off_t offset = (off_t)le32toh(i->triple_indirect_block_buffer[root_index]) *
-                           i->fs->block_size;
-            err = read_exact(
-                i->fs->fd, i->double_indirect_block_buffer, i->fs->block_size, offset);
-            if (err < 0)
-                return err;
-        }
-        if (i->double_indirect_block_buffer[middle_index] == 0)
-        {
-            *blkno = 0;
-            i->read++;
-            return 1;
-        }
-        if (leaf_index == 0)
-        {
-            off_t offset = (off_t)le32toh(i->double_indirect_block_buffer[middle_index]) *
-                           i->fs->block_size;
-            err = read_exact(
-                i->fs->fd, i->indirect_block_buffer, i->fs->block_size, offset);
-            if (err < 0)
-                return err;
-        }
-        block = le32toh(i->indirect_block_buffer[leaf_index]);
+        err = lookup_indirect(
+            i, i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK], 3, triple_index, blkno);
+        if (err < 0)
+            return err;
     }
 
-    *blkno = (int)block;
     i->read++;
     return 1;
 }
