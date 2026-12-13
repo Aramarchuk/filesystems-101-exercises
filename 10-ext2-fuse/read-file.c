@@ -1,3 +1,4 @@
+#include <asm-generic/errno-base.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/limits.h>
@@ -137,22 +138,37 @@ int fused_dump_data(struct ext2_fs *fs, int inode_nr, char *buf, size_t size, of
 	void *block_buffer = NULL;
 	int err;
 
+	if (offset < 0)
+    	return -EINVAL;
+
+	uint32_t block_size = ext2_fs_block_size(fs);
+	uint64_t remaining = size;
+
 	err = ext2_blkiter_init(&iter, fs, inode_nr);
 	if (err < 0)
 		goto cleanup;
 
-	uint32_t block_size = ext2_fs_block_size(fs);
-	uint64_t remaining = size;
+	uint64_t file_size = ext2_blkiter_file_size(iter);
+	if ((uint64_t)offset >= file_size)
+	{
+		ext2_blkiter_free(iter);
+		return 0;
+	}
+		
+
+	if (remaining > file_size - (uint64_t)offset)
+		remaining = file_size - (uint64_t)offset;
 	block_buffer = fs_xmalloc(block_size);
     uint64_t target_block = offset / block_size;
-    
+	int bytes_read = 0;
 
+
+    
     err = ext2_blkiter_seek(iter, target_block);
 	if (err < 0)
-		return err;
+		goto cleanup;
 
 	off_t skip_bytes = offset % block_size;
-
 	while (remaining > 0) {
 		int block;
 		int next = ext2_blkiter_next(iter, &block);
@@ -164,17 +180,28 @@ int fused_dump_data(struct ext2_fs *fs, int inode_nr, char *buf, size_t size, of
 			err = 0;
 			break;
 		}
-		err = ext2_fs_read_block(fs, block, block_buffer);
-		if (err < 0)
-			goto cleanup;
 
-		size_t to_write = remaining < block_size ? remaining : block_size;
-		memcpy(buf, block_buffer + skip_bytes, to_write);
+		size_t to_write = remaining < block_size - (uint32_t)skip_bytes ? remaining : block_size - skip_bytes;
+
+		if (block == 0)
+		{
+			memset(buf, 0, to_write);
+		}
+		else
+		{
+			err = ext2_fs_read_block(fs, block, block_buffer);
+			if (err < 0)
+				goto cleanup;
+			memcpy(buf, block_buffer + skip_bytes, to_write);
+		}
 		buf += to_write;
 		skip_bytes = 0;
 		remaining -= to_write;
+		bytes_read += to_write;
 	}
 
+	fs_xfree(block_buffer);
+	ext2_blkiter_free(iter);
 	return bytes_read;
 
 cleanup:
@@ -188,12 +215,15 @@ cleanup:
 int fused_read(const char *path, char *buf, size_t size, off_t offset,
 		      struct fuse_file_info *fi)
 {
+	(void)fi;
 	if (path == NULL)
+		return -EINVAL;
+	if (offset < 0)
 		return -EINVAL;
 
     fuse_ctx *ctx = fuse_get_context()->private_data;
+	struct ext2_fs *fs = ctx->fs;
 
-	struct ext2_fs *fs = NULL;
 	const char *path_cursor = path;
 	char comp[NAME_MAX + 1];
 	int comp_len = get_next_component(&path_cursor, comp);
@@ -226,7 +256,7 @@ int fused_read(const char *path, char *buf, size_t size, off_t offset,
 		cur_inode = next_inode;
 	}
 
-	err = dump_data(fs, cur_inode, buf);
+	err = fused_dump_data(fs, cur_inode, buf, size, offset);
 
 cleanup:
 	return err;

@@ -135,7 +135,8 @@ static int lookup_indirect(struct ext2_blkiter *i,
                            const int root,
                            const int depth,
                            const uint64_t relative_index,
-                           int *blkno)
+                           int *blkno,
+                           int force_load)
 {
     int err = 0;
     __le32 *buffer;
@@ -171,7 +172,7 @@ static int lookup_indirect(struct ext2_blkiter *i,
 
     int root_index = relative_index / span;
 
-    if (relative_index == 0)
+    if (relative_index == 0 || force_load)
     {
         off_t offset = (off_t)root * i->fs->block_size;
         err = read_exact(i->fs->fd, buffer, i->fs->block_size, offset);
@@ -186,7 +187,7 @@ static int lookup_indirect(struct ext2_blkiter *i,
     }
 
     return lookup_indirect(
-        i, le32toh(buffer[root_index]), depth - 1, relative_index % span, blkno);
+        i, le32toh(buffer[root_index]), depth - 1, relative_index % span, blkno, force_load);
 }
 
 int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
@@ -217,21 +218,21 @@ int ext2_blkiter_next(struct ext2_blkiter *i, int *blkno)
     else if (single_index < i->single_indirect_blocks)
     {
         err = lookup_indirect(
-            i, i->i_block[EXT2_SINGLE_INDRECT_IBLOCK], 1, single_index, blkno);
+            i, i->i_block[EXT2_SINGLE_INDRECT_IBLOCK], 1, single_index, blkno, 0);
         if (err < 0)
             return err;
     }
     else if (double_index < i->double_indirect_blocks)
     {
         err = lookup_indirect(
-            i, i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK], 2, double_index, blkno);
+            i, i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK], 2, double_index, blkno, 0);
         if (err < 0)
             return err;
     }
     else
     {
         err = lookup_indirect(
-            i, i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK], 3, triple_index, blkno);
+            i, i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK], 3, triple_index, blkno, 0);
         if (err < 0)
             return err;
     }
@@ -267,21 +268,21 @@ int ext2_blkiter_seek(struct ext2_blkiter *i, uint64_t block_index)
     else if (single_index < i->single_indirect_blocks)
     {
         err = lookup_indirect(
-            i, i->i_block[EXT2_SINGLE_INDRECT_IBLOCK], 1, single_index, &blkno);
+            i, i->i_block[EXT2_SINGLE_INDRECT_IBLOCK], 1, single_index, &blkno, 1);
         if (err < 0)
             return err;
     }
     else if (double_index < i->double_indirect_blocks)
     {
         err = lookup_indirect(
-            i, i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK], 2, double_index, &blkno);
+            i, i->i_block[EXT2_DOUBLE_INDRECT_IBLOCK], 2, double_index, &blkno, 1);
         if (err < 0)
             return err;
     }
     else
     {
         err = lookup_indirect(
-            i, i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK], 3, triple_index, &blkno);
+            i, i->i_block[EXT2_TRIPLE_INDRECT_IBLOCK], 3, triple_index, &blkno, 1);
         if (err < 0)
             return err;
     }
