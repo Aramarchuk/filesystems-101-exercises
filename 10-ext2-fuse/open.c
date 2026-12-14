@@ -12,8 +12,13 @@ int fused_open(const char *path, struct fuse_file_info *fi)
 	if (path == NULL || fi == NULL)
 		return -EINVAL;
 
-	if ((fi->flags & O_ACCMODE) != O_RDONLY)
+	int write_flags = O_CREAT | O_TRUNC;
+	if ((fi->flags & O_ACCMODE) != O_RDONLY || (fi->flags & write_flags) != 0)
 		return -EROFS;
+#ifdef O_TMPFILE
+	if ((fi->flags & O_TMPFILE) == O_TMPFILE)
+		return -EROFS;
+#endif
 
 	fuse_ctx *ctx = fuse_get_context()->private_data;
 	if (ctx == NULL || ctx->fs == NULL)
@@ -33,7 +38,7 @@ int fused_open(const char *path, struct fuse_file_info *fi)
 	return 0;
 }
 
-int myrelease(const char *path, struct fuse_file_info *fi)
+int fused_release(const char *path, struct fuse_file_info *fi)
 {
 	(void)path;
 	if (fi == NULL)

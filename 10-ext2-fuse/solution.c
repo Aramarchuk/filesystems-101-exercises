@@ -52,20 +52,25 @@ static const struct fuse_operations ext2_ops = {
     .release  = fused_release,
     .getattr  = fused_getattr,
     .readdir  = fused_readdir,
-    .read     = fused_read
-
-    // .write    = mywrite,
-    // .mkdir    = mymkdir,
-    // .unlink   = myunlink,
-    // .rmdir    = myrmdir,
-    // .rename   = myrename,
-    // .create   = mycreate,
-    // .truncate = mytruncate,
-    // .symlink  = mysymlink,
-    // .link     = mylink,
-    // .chmod    = mychmod,
-    // .chown    = mychown,
-    // .utimens  = myutimens
+    .read     = fused_read,
+    .write    = fused_write,
+    .mknod    = fused_mknod,
+    .mkdir    = fused_mkdir,
+    .unlink   = fused_unlink,
+    .rmdir    = fused_rmdir,
+    .symlink  = fused_symlink,
+    .rename   = fused_rename,
+    .link     = fused_link,
+    .chmod    = fused_chmod,
+    .chown    = fused_chown,
+    .truncate = fused_truncate,
+    .create   = fused_create,
+    .utimens  = fused_utimens,
+    .setxattr = fused_setxattr,
+    .removexattr = fused_removexattr,
+    .write_buf = fused_write_buf,
+    .fallocate = fused_fallocate,
+    .copy_file_range = fused_copy_file_range
 };
 
 int ext2fuse(int img, const char *mntp)
@@ -74,7 +79,7 @@ int ext2fuse(int img, const char *mntp)
 	ext2_fs_init(&fs, img);
 	fuse_ctx ctx = {.fs = fs};
 
-	char *argv[] = {"exercise", "-f", "-o", "default_permissions",
+	char *argv[] = {"exercise", "-f", "-o", "ro,default_permissions",
 			(char *)mntp, NULL};
 	return fuse_main(5, argv, &ext2_ops, &ctx);
 }
