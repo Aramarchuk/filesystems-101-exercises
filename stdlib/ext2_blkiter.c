@@ -8,6 +8,7 @@
 #include "utils.h"
 
 #include <ext2_blkiter.h>
+#include <get_inode.h>
 
 int ext2_fs_init(struct ext2_fs **fs, int fd)
 {
@@ -62,6 +63,7 @@ int ext2_fs_read_block(struct ext2_fs *fs, int block, void *buf)
 
 int ext2_blkiter_init(struct ext2_blkiter **i, struct ext2_fs *fs, int ino)
 {
+    int err;
     if (i == NULL)
         return -EINVAL;
     *i = NULL;
@@ -76,23 +78,7 @@ int ext2_blkiter_init(struct ext2_blkiter **i, struct ext2_fs *fs, int ino)
     iter->double_indirect_block_buffer = fs_xmalloc(fs->block_size);
     iter->triple_indirect_block_buffer = fs_xmalloc(fs->block_size);
 
-    uint32_t inodes_per_group = le32toh(fs->sb.s_inodes_per_group);
-    uint32_t group_nr = ((uint32_t)ino - 1) / inodes_per_group;
-    uint32_t inode_in_group = ((uint32_t)ino - 1) % inodes_per_group;
-
-    uint32_t gdt_block = fs->block_size == 1024 ? 2 : 1;
-    off_t gdt_offset = (off_t)gdt_block * fs->block_size;
-    off_t descriptor_offset =
-        gdt_offset + (off_t)group_nr * sizeof(struct ext2_block_group_header);
-
-    struct ext2_block_group_header bgh;
-    int err = read_exact(fs->fd, &bgh, sizeof(bgh), descriptor_offset);
-    if (err < 0)
-        goto fail;
-
-    off_t inode_offset = (off_t)le32toh(bgh.bg_inode_table) * fs->block_size +
-                         (off_t)inode_in_group * fs->inode_size;
-    err = read_exact(fs->fd, &inode, sizeof(inode), inode_offset);
+    err = read_inode(fs, ino, &inode);
     if (err < 0)
         goto fail;
     if (le16toh(inode.i_mode) == 0 || le16toh(inode.i_links_count) == 0)

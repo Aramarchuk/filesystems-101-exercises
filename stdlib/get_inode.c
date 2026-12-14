@@ -1,4 +1,5 @@
-#include "get-inode.h"
+#include "get_inode.h"
+#include "utils.h"
 
 #include <endian.h>
 #include <errno.h>
@@ -124,6 +125,13 @@ cleanup:
 
 int get_inode(struct ext2_fs *fs, const char *path, int *inode)
 {
+
+	if (strcmp(path, "/") == 0)
+	{
+		*inode = 2;
+		return 0;
+	}
+
 	const char *path_cursor = path;
 	char comp[NAME_MAX + 1];
 	int comp_len = get_next_component(&path_cursor, comp);
@@ -157,4 +165,39 @@ int get_inode(struct ext2_fs *fs, const char *path, int *inode)
 	}
     *inode = cur_inode;
     return 0;
+}
+
+
+int read_inode(const struct ext2_fs *fs, int inode_nr, struct ext2_inode *inode)
+{
+	if (fs == NULL || inode == NULL || inode_nr <= 0 ||
+	    (uint32_t)inode_nr > le32toh(fs->sb.s_inodes_count))
+		return -EINVAL;
+
+	uint32_t inodes_per_group = le32toh(fs->sb.s_inodes_per_group);
+	if (inodes_per_group == 0)
+		return -EPROTO;
+
+	uint32_t group_nr = ((uint32_t)inode_nr - 1) / inodes_per_group;
+	uint32_t inode_in_group = ((uint32_t)inode_nr - 1) % inodes_per_group;
+	uint32_t gdt_block = fs->block_size == 1024 ? 2 : 1;
+	off_t gdt_offset = (off_t)gdt_block * fs->block_size;
+	off_t descriptor_offset =
+		gdt_offset + (off_t)group_nr * sizeof(struct ext2_block_group_header);
+
+	struct ext2_block_group_header bgh;
+	int err = read_exact(fs->fd, &bgh, sizeof(bgh), descriptor_offset);
+	if (err < 0)
+		return err;
+
+	off_t inode_offset = (off_t)le32toh(bgh.bg_inode_table) * fs->block_size +
+			     (off_t)inode_in_group * fs->inode_size;
+	err = read_exact(fs->fd, inode, sizeof(*inode), inode_offset);
+	if (err < 0)
+		return err;
+
+	if (le16toh(inode->i_mode) == 0 || le16toh(inode->i_links_count) == 0)
+		return -ENOENT;
+
+	return 0;
 }
