@@ -58,7 +58,7 @@ int fused_dump_data(struct ext2_fs *fs, struct ext2_blkiter *iter,
 			break;
 		}
 
-		size_t to_write = remaining < block_size - (uint32_t)skip_bytes ? remaining : block_size - skip_bytes;
+		uint32_t to_write = remaining < block_size - (uint32_t)skip_bytes ? (uint32_t)remaining : block_size - skip_bytes;
 
 		if (block == 0)
 		{
