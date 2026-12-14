@@ -48,7 +48,8 @@ int fused_getattr(const char *path, struct stat *stbuf, struct fuse_file_info *f
 }
 
 static const struct fuse_operations ext2_ops = {
-    .open     = myopen,
+    .open     = fused_open,
+    .release  = fused_release,
     .getattr  = fused_getattr,
     .readdir  = fused_readdir,
     .read     = fused_read
@@ -73,6 +74,7 @@ int ext2fuse(int img, const char *mntp)
 	ext2_fs_init(&fs, img);
 	fuse_ctx ctx = {.fs = fs};
 
-	char *argv[] = {"exercise", "-f", (char *)mntp, NULL};
-	return fuse_main(3, argv, &ext2_ops, &ctx);
+	char *argv[] = {"exercise", "-f", "-o", "default_permissions",
+			(char *)mntp, NULL};
+	return fuse_main(5, argv, &ext2_ops, &ctx);
 }

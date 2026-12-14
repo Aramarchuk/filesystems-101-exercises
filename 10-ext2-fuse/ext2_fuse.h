@@ -14,4 +14,5 @@ int fused_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
 
 int fused_getattr(const char *path, struct stat *stbuf, struct fuse_file_info *fi);
 
-int myopen(const char *filename, struct fuse_file_info *fi);
+int fused_open(const char *filename, struct fuse_file_info *fi);
+int fused_release(const char *path, struct fuse_file_info *fi);

@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <linux/limits.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 #include <fuse.h>
@@ -12,31 +13,24 @@
 #include <fs_ext2.h>
 #include <fs_malloc.h>
 #include <utils.h>
-#include <get-inode.h>
+#include <get_inode.h>
 
 
-int fused_dump_data(struct ext2_fs *fs, int inode_nr, char *buf, size_t size, off_t offset)
+int fused_dump_data(struct ext2_fs *fs, struct ext2_blkiter *iter,
+		    char *buf, size_t size, off_t offset)
 {
-	struct ext2_blkiter *iter = NULL;
 	void *block_buffer = NULL;
 	int err;
 
-	if (offset < 0)
+	if (fs == NULL || iter == NULL || (buf == NULL && size != 0) || offset < 0)
     	return -EINVAL;
 
 	uint32_t block_size = ext2_fs_block_size(fs);
 	uint64_t remaining = size;
 
-	err = ext2_blkiter_init(&iter, fs, inode_nr);
-	if (err < 0)
-		goto cleanup;
-
 	uint64_t file_size = ext2_blkiter_file_size(iter);
 	if ((uint64_t)offset >= file_size)
-	{
-		ext2_blkiter_free(iter);
 		return 0;
-	}
 		
 
 	if (remaining > file_size - (uint64_t)offset)
@@ -84,34 +78,46 @@ int fused_dump_data(struct ext2_fs *fs, int inode_nr, char *buf, size_t size, of
 	}
 
 	fs_xfree(block_buffer);
-	ext2_blkiter_free(iter);
 	return bytes_read;
 
 cleanup:
 	fs_xfree(block_buffer);
-	ext2_blkiter_free(iter);
 	return err;
 }
 
 int fused_read(const char *path, char *buf, size_t size, off_t offset,
 		      struct fuse_file_info *fi)
 {
-	(void)fi;
-	int err = 0;
 	if (path == NULL)
 		return -EINVAL;
 	if (offset < 0)
 		return -EINVAL;
 
     fuse_ctx *ctx = fuse_get_context()->private_data;
+	if (ctx == NULL || ctx->fs == NULL)
+		return -EIO;
+
 	struct ext2_fs *fs = ctx->fs;
-	int inode;
-	err = get_inode(fs, path, &inode);
-	if (err < 0)
-		goto cleanup;
+	struct ext2_blkiter *iter;
+	int temporary_iter = 0;
+	int err;
 
-	err = fused_dump_data(fs, inode, buf, size, offset);
+	if (fi != NULL && fi->fh != 0) {
+		iter = (struct ext2_blkiter *)(uintptr_t)fi->fh;
+	} else {
+		int inode_nr;
+		err = get_inode(fs, path, &inode_nr);
+		if (err < 0)
+			return err;
 
-cleanup:
+		err = ext2_blkiter_init(&iter, fs, inode_nr);
+		if (err < 0)
+			return err;
+		temporary_iter = 1;
+	}
+
+	err = fused_dump_data(fs, iter, buf, size, offset);
+	if (temporary_iter)
+		ext2_blkiter_free(iter);
 	return err;
 }
