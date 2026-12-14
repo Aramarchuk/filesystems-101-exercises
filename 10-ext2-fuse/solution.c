@@ -1,14 +1,15 @@
-#include "ext2_blkiter.h"
-#include "ext2_fuse.h"
 #include <solution.h>
 
 #include <fuse.h>
 
+#include "ext2_blkiter.h"
+#include "ext2_fuse.h"
+
 static const struct fuse_operations ext2_ops = {
     .open     = myopen,
     .getattr  = mygetattr,
-    .readdir  = myreaddir,
-    .read     = myread,
+    .readdir  = fused_readdir,
+    .read     = fused_read
 
     // .write    = mywrite,
     // .mkdir    = mymkdir,
