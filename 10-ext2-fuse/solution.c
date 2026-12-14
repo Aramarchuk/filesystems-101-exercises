@@ -20,7 +20,7 @@ int fused_getattr(const char *path, struct stat *stbuf, struct fuse_file_info *f
     int err;
 
     fuse_ctx *ctx;
-    ctx  = fuse_get_context()->private_data;
+    ctx = fuse_get_context()->private_data;
     fs = ctx->fs;
 
     err = get_inode(fs, path, &inode_nr);
@@ -43,43 +43,40 @@ int fused_getattr(const char *path, struct stat *stbuf, struct fuse_file_info *f
     stbuf->st_atim.tv_sec = (time_t)le32toh(inode.i_atime);
     stbuf->st_mtim.tv_sec = (time_t)le32toh(inode.i_mtime);
     stbuf->st_ctim.tv_sec = (time_t)le32toh(inode.i_ctime);
-    
+
     return 0;
 }
 
-static const struct fuse_operations ext2_ops = {
-    .open     = fused_open,
-    .release  = fused_release,
-    .getattr  = fused_getattr,
-    .readdir  = fused_readdir,
-    .read     = fused_read,
-    .write    = fused_write,
-    .mknod    = fused_mknod,
-    .mkdir    = fused_mkdir,
-    .unlink   = fused_unlink,
-    .rmdir    = fused_rmdir,
-    .symlink  = fused_symlink,
-    .rename   = fused_rename,
-    .link     = fused_link,
-    .chmod    = fused_chmod,
-    .chown    = fused_chown,
-    .truncate = fused_truncate,
-    .create   = fused_create,
-    .utimens  = fused_utimens,
-    .setxattr = fused_setxattr,
-    .removexattr = fused_removexattr,
-    .write_buf = fused_write_buf,
-    .fallocate = fused_fallocate,
-    .copy_file_range = fused_copy_file_range
-};
+static const struct fuse_operations ext2_ops = {.open = fused_open,
+                                                .release = fused_release,
+                                                .getattr = fused_getattr,
+                                                .readdir = fused_readdir,
+                                                .read = fused_read,
+                                                .write = fused_write,
+                                                .mknod = fused_mknod,
+                                                .mkdir = fused_mkdir,
+                                                .unlink = fused_unlink,
+                                                .rmdir = fused_rmdir,
+                                                .symlink = fused_symlink,
+                                                .rename = fused_rename,
+                                                .link = fused_link,
+                                                .chmod = fused_chmod,
+                                                .chown = fused_chown,
+                                                .truncate = fused_truncate,
+                                                .create = fused_create,
+                                                .utimens = fused_utimens,
+                                                .setxattr = fused_setxattr,
+                                                .removexattr = fused_removexattr,
+                                                .write_buf = fused_write_buf,
+                                                .fallocate = fused_fallocate,
+                                                .copy_file_range = fused_copy_file_range};
 
 int ext2fuse(int img, const char *mntp)
 {
-	struct ext2_fs *fs;
-	ext2_fs_init(&fs, img);
-	fuse_ctx ctx = {.fs = fs};
+    struct ext2_fs *fs;
+    ext2_fs_init(&fs, img);
+    fuse_ctx ctx = {.fs = fs};
 
-	char *argv[] = {"exercise", "-f", "-o", "ro,default_permissions",
-			(char *)mntp, NULL};
-	return fuse_main(5, argv, &ext2_ops, &ctx);
+    char *argv[] = {"exercise", "-f", "-o", "ro,default_permissions", (char *)mntp, NULL};
+    return fuse_main(5, argv, &ext2_ops, &ctx);
 }
